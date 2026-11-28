@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Web Sitar - シタール風楽器アプリ</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent; /* スマホタップ時の青い枠を消す */
+    }
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: radial-gradient(circle at center, #2c1810, #120905);
+      color: #f3d5a5;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100dvh; /* スマホのアドレスバーを考慮した高さ */
+      margin: 0;
+      padding: 20px 15px;
+      user-select: none;
+      touch-action: manipulation; /* ダブルタップズームを防止 */
+    }
+    h1 {
+      margin: 0 0 8px 0;
+      font-size: clamp(1.5rem, 5vw, 2.2rem);
+      letter-spacing: 2px;
+      color: #ffd27d;
+      text-align: center;
+    }
+    p {
+      font-size: clamp(0.8rem, 3vw, 0.95rem);
+      color: #c4a47c;
+      margin: 0 0 20px 0;
+      text-align: center;
+      line-height: 1.4;
+    }
+    .controls {
+      margin-bottom: 20px;
+      width: 100%;
+      display: flex;
+      justify-content: center;
+    }
+    button.drone-btn {
+      background: #4a2511;
+      color: #ffd27d;
+      border: 2px solid #b87333;
+      padding: 12px 24px;
+      font-size: clamp(0.9rem, 3.5vw, 1rem);
+      border-radius: 30px;
+      cursor: pointer;
+      transition: all 0.2s;
+      width: 100%;
+      max-width: 280px;
+    }
+    button.drone-btn.active {
+      background: #b87333;
+      color: #120905;
+      font-weight: bold;
+      box-shadow: 0 0 15px rgba(255, 210, 125, 0.5);
+    }
+    .sitar-neck {
+      background: linear-gradient(90deg, #3d1e0d, #5c2e14, #3d1e0d);
+      border: 3px solid #8c5220;
+      border-radius: 12px;
+      padding: 15px 20px 15px 45px; /* 左側に音名ラベル用の余白を確保 */
+      width: 100%;
+      max-width: 440px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.8);
+      touch-action: none; /* 弦の上でのスワイプによる画面スクロールを防止 */
+    }
+    .string {
+      height: 44px; /* 指で押しやすい高さに拡大 */
+      margin: 8px 0;
+      display: flex;
+      align-items: center;
+      cursor: pointer;
+      position: relative;
+    }
+    .string-line {
+      width: 100%;
+      height: 4px;
+      background: linear-gradient(90deg, #b8860b, #ffd700, #b8860b);
+      border-radius: 2px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.6);
+      transition: transform 0.05s;
+    }
+    .string:active .string-line,
+    .string.plucked .string-line {
+      transform: scaleY(2.2);
+      background: #fff8dc;
+      box-shadow: 0 0 12px #ffd700;
+    }
+    .note-label {
+      position: absolute;
+      left: -32px;
+      font-size: 0.85rem;
+      font-weight: bold;
+      color: #d4af37;
+      width: 24px;
+      text-align: right;
+    }
+
+    /* 画面がさらに小さいスマホ向けの微調整 */
+    @media (max-width: 380px) {
+      .sitar-neck {
+        padding: 12px 15px 12px 38px;
+      }
+      .string {
+        height: 40px;
+        margin: 6px 0;
+      }
+      .note-label {
+        left: -28px;
+        font-size: 0.75rem;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <h1>WEB SITAR</h1>
+  <p>弦をタップ（クリック）して演奏してください<br>（ラーガ・バイラヴ音階）</p>
+
+  <div class="controls">
+    <button id="droneBtn" class="drone-btn">ドローン音 (持続音): OFF</button>
+  </div>
+
+  <div class="sitar-neck" id="neck">
+    <!-- 弦はJavaScriptで生成されます -->
+  </div>
+
+  <script>
+    let audioCtx = null;
+    let droneOsc1 = null;
+    let droneOsc2 = null;
+    let droneGain = null;
+    let isDronePlaying = false;
+
+    const notes = [
+      { name: 'Sa', freq: 261.63 },
+      { name: 're', freq: 277.18 },
+      { name: 'Ga', freq: 329.63 },
+      { name: 'Ma', freq: 349.23 },
+      { name: 'Pa', freq: 392.00 },
+      { name: 'dha', freq: 415.30 },
+      { name: 'Ni', freq: 493.88 },
+      { name: 'Sa\'', freq: 523.25 }
+    ];
+
+    function initAudio() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+    }
+
+    function playSitarNote(freq, element) {
+      initAudio();
+
+      element.classList.add('plucked');
+      setTimeout(() => element.classList.remove('plucked'), 150);
+
+      const now = audioCtx.currentTime;
+
+      const osc1 = audioCtx.createOscillator();
+      const osc2 = audioCtx.createOscillator();
+      osc1.type = 'sawtooth';
+      osc2.type = 'sawtooth';
+
+      osc1.frequency.setValueAtTime(freq * 0.98, now);
+      osc1.frequency.exponentialRampToValueAtTime(freq, now + 0.08);
+      osc2.frequency.setValueAtTime(freq * 1.005, now);
+
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.Q.value = 3.5;
+      filter.frequency.setValueAtTime(freq * 6, now);
+      filter.frequency.exponentialRampToValueAtTime(freq * 1.5, now + 1.5);
+
+      const gainNode = audioCtx.createGain();
+      gainNode.gain.setValueAtTime(0.01, now);
+      gainNode.gain.linearRampToValueAtTime(0.35, now + 0.02);
+      gainNode.gain.exponentialRampToValueAtTime(0.001, now + 2.5);
+
+      osc1.connect(filter);
+      osc2.connect(filter);
+      filter.connect(gainNode);
+      gainNode.connect(audioCtx.destination);
+
+      osc1.start(now);
+      osc2.start(now);
+      osc1.stop(now + 2.6);
+      osc2.stop(now + 2.6);
+    }
+
+    const droneBtn = document.getElementById('droneBtn');
+    droneBtn.addEventListener('click', () => {
+      initAudio();
+      if (!isDronePlaying) {
+        droneGain = audioCtx.createGain();
+        droneGain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 400;
+
+        droneOsc1 = audioCtx.createOscillator();
+        droneOsc1.type = 'sawtooth';
+        droneOsc1.frequency.value = 130.81;
+
+        droneOsc2 = audioCtx.createOscillator();
+        droneOsc2.type = 'sawtooth';
+        droneOsc2.frequency.value = 196.00;
+
+        droneOsc1.connect(filter);
+        droneOsc2.connect(filter);
+        filter.connect(droneGain);
+        droneGain.connect(audioCtx.destination);
+
+        droneOsc1.start();
+        droneOsc2.start();
+
+        isDronePlaying = true;
+        droneBtn.textContent = 'ドローン音 (持続音): ON';
+        droneBtn.classList.add('active');
+      } else {
+        droneOsc1.stop();
+        droneOsc2.stop();
+        isDronePlaying = false;
+        droneBtn.textContent = 'ドローン音 (持続音): OFF';
+        droneBtn.classList.remove('active');
+      }
+    });
+
+    const neck = document.getElementById('neck');
+    notes.forEach(note => {
+      const stringDiv = document.createElement('div');
+      stringDiv.className = 'string';
+
+      const label = document.createElement('span');
+      label.className = 'note-label';
+      label.textContent = note.name;
+
+      const line = document.createElement('div');
+      line.className = 'string-line';
+
+      stringDiv.appendChild(label);
+      stringDiv.appendChild(line);
+
+      stringDiv.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        playSitarNote(note.freq, stringDiv);
+      });
+
+      neck.appendChild(stringDiv);
+    });
+  </script>
+</body>
+</html>
